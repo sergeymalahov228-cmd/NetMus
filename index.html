@@ -30,29 +30,31 @@
   </div>
 
   <footer id="player">
-    <div class="player-left">
-      <img id="player-cover" alt="" />
-      <div class="player-meta">
-        <div id="player-title">Ничего не играет</div>
-        <div id="player-artist"></div>
-      </div>
-      <button id="fav-current" class="icon-btn small" title="В избранное">♡</button>
+    <div class="player-progress">
+      <span id="time-cur">0:00</span>
+      <input id="seek" type="range" min="0" max="1000" value="0" />
+      <span id="time-total">0:00</span>
     </div>
-    <div class="player-center">
-      <div class="controls">
-        <button id="btn-prev" class="icon-btn" title="Предыдущий">⏮</button>
-        <button id="btn-play" class="icon-btn play" title="Воспроизвести / Пауза">▶</button>
-        <button id="btn-next" class="icon-btn" title="Следующий">⏭</button>
+    <div class="player-main">
+      <div class="player-left">
+        <img id="player-cover" alt="" />
+        <div class="player-meta">
+          <div id="player-title">Ничего не играет</div>
+          <div id="player-artist"></div>
+        </div>
+        <button id="fav-current" class="icon-btn small" title="В избранное">♡</button>
       </div>
-      <div class="seek-row">
-        <span id="time-cur">0:00</span>
-        <input id="seek" type="range" min="0" max="1000" value="0" />
-        <span id="time-total">0:00</span>
+      <div class="player-center">
+        <div class="controls">
+          <button id="btn-prev" class="icon-btn" title="Предыдущий">⏮</button>
+          <button id="btn-play" class="icon-btn play" title="Воспроизвести / Пауза">▶</button>
+          <button id="btn-next" class="icon-btn" title="Следующий">⏭</button>
+        </div>
       </div>
-    </div>
-    <div class="player-right">
-      <span class="vol-icon">🔈</span>
-      <input id="volume" type="range" min="0" max="100" value="80" />
+      <div class="player-right">
+        <span class="vol-icon">🔈</span>
+        <input id="volume" type="range" min="0" max="100" value="80" />
+      </div>
     </div>
   </footer>
 

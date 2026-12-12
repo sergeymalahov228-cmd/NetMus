@@ -426,11 +426,42 @@ function runOpenverseSearch(query, kind) {
   });
 }
 
+async function playPopular() {
+  setStatus('Собираю популярные треки…', 'busy');
+  try {
+    const res = await archiveTrackSearch('', null, 1);
+    if (!res.items.length) throw new Error('Ничего не нашлось');
+    state.queue = res.items;
+    state.queueLabel = 'Популярное';
+    state.view.queueLabel = 'Популярное';
+    playTrack(0);
+    setStatus('Готов', '');
+  } catch (e) {
+    setStatus('Не удалось загрузить популярное: ' + e.message, 'error');
+  }
+}
+
 async function showHome() {
-  state.view = { type: 'home' };
+  state.view = { type: 'home', queueLabel: 'Популярное' };
   renderNav();
   els.content.innerHTML = '';
   setStatus('Загрузка…', 'busy');
+
+  const hero = document.createElement('div');
+  hero.className = 'hero';
+  const heroText = document.createElement('div');
+  heroText.innerHTML =
+    '<div class="hero-kicker">NetMus · бесплатная музыка</div>' +
+    '<div class="hero-title">Слушать популярное</div>' +
+    '<div class="hero-sub">Live Music Archive · Openverse · Creative Commons</div>';
+  hero.appendChild(heroText);
+  const heroBtn = document.createElement('button');
+  heroBtn.className = 'hero-play';
+  heroBtn.textContent = '▶';
+  heroBtn.title = 'Слушать популярные треки';
+  heroBtn.addEventListener('click', playPopular);
+  hero.appendChild(heroBtn);
+  els.content.appendChild(hero);
 
   const sections = [
     { title: 'Live Music Archive', loader: () => archiveSearch('', 'etree', 1) },
@@ -559,6 +590,17 @@ function renderTrackList(container, tracks, opts) {
     const row = document.createElement('div');
     row.className = 'track' + (isActive ? ' playing' : '');
 
+    const cover = document.createElement('img');
+    cover.className = 'track-cover';
+    cover.loading = 'lazy';
+    cover.src = track.cover || PLACEHOLDER;
+    cover.alt = '';
+    cover.onerror = () => {
+      cover.onerror = null;
+      cover.src = PLACEHOLDER;
+    };
+    row.appendChild(cover);
+
     const num = document.createElement('span');
     num.className = 'track-num';
     num.textContent = String(idx + 1);
@@ -613,7 +655,7 @@ function playTrack(index) {
   els.playerTitle.textContent = track.title;
   els.playerArtist.textContent = track.artist + ' — ' + track.album;
   updateFavCurrent();
-  if (state.queueLabel) {
+  if (state.queueLabel && els.content.querySelector(':scope > .track-list')) {
     renderTrackList(els.content, state.queue, {
       withSub: !!state.view.tracks && !state.view.albumQueue
     });
