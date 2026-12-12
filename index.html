@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; img-src 'self' https: data:; media-src 'self' https: blob:; connect-src 'self' https://archive.org https://*.archive.org https://api.openverse.org https://ccmixter.org; style-src 'self'; script-src 'self'" />
+        content="default-src 'self'; img-src 'self' https: data:; media-src 'self' https: blob:; connect-src 'self' https://archive.org https://*.archive.org https://api.openverse.org https://ccmixter.org https://lrclib.net; style-src 'self'; script-src 'self'" />
   <title>NetMus</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -52,11 +52,44 @@
         </div>
       </div>
       <div class="player-right">
+        <button id="btn-expand" class="icon-btn small" title="Открыть меню трека">⌃</button>
         <span class="vol-icon">🔈</span>
         <input id="volume" type="range" min="0" max="100" value="80" />
       </div>
     </div>
   </footer>
+
+  <div id="np" class="np-overlay hidden">
+    <div class="np-top">
+      <button id="np-close" class="icon-btn" title="Свернуть">⌄</button>
+      <div class="np-top-label">Сейчас играет</div>
+      <button id="np-fav" class="icon-btn small" title="В избранное">♡</button>
+    </div>
+    <div class="np-body">
+      <img id="np-cover" alt="" />
+      <div id="np-title" class="np-title"></div>
+      <div id="np-artist" class="np-artist"></div>
+      <div class="np-tabs">
+        <button id="np-tab-lyrics" class="np-tab active">Текст песни</button>
+        <button id="np-tab-queue" class="np-tab">Очередь</button>
+      </div>
+      <div id="np-content" class="np-content"></div>
+    </div>
+    <div class="np-bottom">
+      <div class="player-progress">
+        <span id="np-time-cur">0:00</span>
+        <input id="np-seek" type="range" min="0" max="1000" value="0" />
+        <span id="np-time-total">0:00</span>
+      </div>
+      <div class="np-controls">
+        <button id="np-repeat" class="icon-btn" title="Повтор">🔁</button>
+        <button id="np-shuffle" class="icon-btn" title="Перемешать">🔀</button>
+        <button id="np-prev" class="icon-btn" title="Предыдущий">⏮</button>
+        <button id="np-play" class="icon-btn play" title="Воспроизвести / Пауза">▶</button>
+        <button id="np-next" class="icon-btn" title="Следующий">⏭</button>
+      </div>
+    </div>
+  </div>
 
   <audio id="audio"></audio>
   <script src="app.js"></script>

@@ -48,7 +48,28 @@ const els = {
   seek: document.getElementById('seek'),
   timeCur: document.getElementById('time-cur'),
   timeTotal: document.getElementById('time-total'),
-  volume: document.getElementById('volume')
+  volume: document.getElementById('volume'),
+  btnExpand: document.getElementById('btn-expand')
+};
+
+const np = {
+  overlay: document.getElementById('np'),
+  close: document.getElementById('np-close'),
+  fav: document.getElementById('np-fav'),
+  cover: document.getElementById('np-cover'),
+  title: document.getElementById('np-title'),
+  artist: document.getElementById('np-artist'),
+  tabLyrics: document.getElementById('np-tab-lyrics'),
+  tabQueue: document.getElementById('np-tab-queue'),
+  content: document.getElementById('np-content'),
+  seek: document.getElementById('np-seek'),
+  timeCur: document.getElementById('np-time-cur'),
+  timeTotal: document.getElementById('np-time-total'),
+  play: document.getElementById('np-play'),
+  prev: document.getElementById('np-prev'),
+  next: document.getElementById('np-next'),
+  repeat: document.getElementById('np-repeat'),
+  shuffle: document.getElementById('np-shuffle')
 };
 
 const state = {
@@ -58,8 +79,15 @@ const state = {
   queueLabel: '',
   isPlaying: false,
   favorites: loadFavorites(),
-  searchSeq: 0
+  searchSeq: 0,
+  repeat: 'off',
+  shuffle: false,
+  npTab: 'lyrics',
+  npSynced: null,
+  npLine: -1
 };
+
+const lyricsCache = new Map();
 
 function loadFavorites() {
   try {
@@ -792,12 +820,14 @@ function playTrack(index) {
   const track = state.queue[index];
 
   els.audio.src = track.url;
+  els.audio.loop = state.repeat === 'one';
   els.audio.play().catch(() => setStatus('Не удалось воспроизвести трек', 'error'));
 
   els.playerCover.src = track.cover;
   els.playerTitle.textContent = track.title;
   els.playerArtist.textContent = track.artist + ' — ' + track.album;
   updateFavCurrent();
+  updateNowPlaying();
   if (state.queueLabel && els.content.querySelector(':scope > .track-list')) {
     renderTrackList(els.content, state.queue, {
       withSub: !!state.view.tracks && !state.view.albumQueue
@@ -818,7 +848,16 @@ function togglePlay() {
 }
 
 function nextTrack() {
-  if (state.queueIndex < state.queue.length - 1) playTrack(state.queueIndex + 1);
+  const len = state.queue.length;
+  if (!len) return;
+  if (state.shuffle && len > 1) {
+    let n;
+    do { n = Math.floor(Math.random() * len); } while (n === state.queueIndex);
+    playTrack(n);
+    return;
+  }
+  if (state.queueIndex < len - 1) playTrack(state.queueIndex + 1);
+  else if (state.repeat === 'all') playTrack(0);
 }
 
 function prevTrack() {
@@ -835,6 +874,193 @@ function toggleFavorite(item) {
 function updateFavCurrent() {
   const current = state.queue[state.queueIndex];
   els.favCurrent.textContent = els.audio.src && current && isFavorite(current.identifier) ? '★' : '♡';
+}
+
+function favItemFor(track) {
+  if (!track) return null;
+  if (track.source === 'archive') {
+    return { source: 'archive', identifier: track.identifier, title: track.album, creator: track.artist };
+  }
+  return track;
+}
+
+function updateNowPlaying() {
+  if (np.overlay.classList.contains('hidden')) return;
+  const track = state.queue[state.queueIndex];
+  np.cover.src = track ? track.cover : PLACEHOLDER;
+  np.title.textContent = track ? track.title : 'Ничего не играет';
+  np.artist.textContent = track ? track.artist + ' — ' + track.album : '';
+  np.fav.textContent = track && els.audio.src && isFavorite(track.identifier) ? '★' : '♡';
+  setTab(state.npTab, true);
+}
+
+function openNowPlaying() {
+  np.overlay.classList.remove('hidden');
+  updateNowPlaying();
+}
+
+function closeNowPlaying() {
+  np.overlay.classList.add('hidden');
+}
+
+function setTab(tab, force) {
+  if (state.npTab === tab && !force) return;
+  state.npTab = tab;
+  np.tabLyrics.classList.toggle('active', tab === 'lyrics');
+  np.tabQueue.classList.toggle('active', tab === 'queue');
+  if (tab === 'lyrics') renderLyricsTab();
+  else renderQueueTab();
+}
+
+function parseSynced(text) {
+  const lines = [];
+  String(text).split('\n').forEach(l => {
+    const times = [...l.matchAll(/\[(\d+):(\d+)(?:\.(\d+))?\]/g)];
+    if (!times.length) return;
+    const content = l.replace(/\[[^\]]*\]/g, '').trim();
+    times.forEach(m => {
+      const t = parseInt(m[1], 10) * 60 + parseInt(m[2], 10) + (m[3] ? parseFloat('0.' + m[3]) : 0);
+      lines.push({ t, text: content });
+    });
+  });
+  lines.sort((a, b) => a.t - b.t);
+  return lines;
+}
+
+function parseDur(str) {
+  const m = /^(\d+):(\d+)$/.exec(str || '');
+  return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : 0;
+}
+
+async function loadLyrics(track) {
+  const key = track.identifier + '|' + track.title;
+  if (lyricsCache.has(key)) return lyricsCache.get(key);
+  const clean = track.title
+    .replace(/^\d+[\s.\-_]+/, '')
+    .replace(/\s*[\(\[][^[\)\]]*[\)\]]\s*/g, ' ')
+    .trim();
+  let res = null;
+  try {
+    const dur = isFinite(els.audio.duration) ? Math.round(els.audio.duration) : parseDur(track.duration);
+    const params = new URLSearchParams({ artist_name: track.artist || '', track_name: clean });
+    if (dur) params.set('duration', String(dur));
+    let r = await fetch('https://lrclib.net/api/get?' + params.toString());
+    if (r.ok) res = await r.json();
+    if (!res || (!res.plainLyrics && !res.syncedLyrics)) {
+      r = await fetch('https://lrclib.net/api/search?q=' + encodeURIComponent(clean + ' ' + (track.artist || '')));
+      if (r.ok) {
+        const list = await r.json();
+        if (list.length) res = list[0];
+      }
+    }
+  } catch {
+    res = null;
+  }
+  const out = res && (res.syncedLyrics || res.plainLyrics) ? res : null;
+  lyricsCache.set(key, out);
+  return out;
+}
+
+async function renderLyricsTab() {
+  const track = state.queue[state.queueIndex];
+  state.npSynced = null;
+  state.npLine = -1;
+  if (!track || track.source === 'radio') {
+    np.content.innerHTML = '<div class="np-empty">Текст недоступен для этого потока</div>';
+    return;
+  }
+  np.content.innerHTML = '<div class="np-empty">Загрузка текста…</div>';
+  const res = await loadLyrics(track);
+  if (np.overlay.classList.contains('hidden') || state.npTab !== 'lyrics') return;
+  if (!res) {
+    np.content.innerHTML = '<div class="np-empty">Текст песни не найден в открытой базе LRCLIB.<br>Для Internet Archive-концертов и CC-ремиксов текста часто нет.</div>';
+    return;
+  }
+  if (res.syncedLyrics) {
+    const lines = parseSynced(res.syncedLyrics);
+    if (lines.length) {
+      state.npSynced = lines;
+      np.content.innerHTML = '';
+      lines.forEach((ln, i) => {
+        const d = document.createElement('div');
+        d.className = 'np-lyric';
+        d.dataset.i = String(i);
+        d.textContent = ln.text || '♪';
+        np.content.appendChild(d);
+      });
+      return;
+    }
+  }
+  np.content.innerHTML = '';
+  const pre = document.createElement('div');
+  pre.className = 'np-lyric';
+  pre.textContent = res.plainLyrics || '';
+  np.content.appendChild(pre);
+}
+
+function highlightLyric() {
+  const lines = state.npSynced;
+  if (!lines || !lines.length) return;
+  const t = els.audio.currentTime;
+  let idx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].t <= t) idx = i;
+    else break;
+  }
+  if (idx === state.npLine) return;
+  state.npLine = idx;
+  const nodes = np.content.querySelectorAll('.np-lyric');
+  nodes.forEach(n => n.classList.toggle('active', Number(n.dataset.i) === idx));
+  const active = np.content.querySelector('.np-lyric.active');
+  if (active) active.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+function renderQueueTab() {
+  np.content.innerHTML = '';
+  if (!state.queue.length) {
+    np.content.innerHTML = '<div class="np-empty">Очередь пуста</div>';
+    return;
+  }
+  state.queue.forEach((t, i) => {
+    const row = document.createElement('div');
+    row.className = 'np-queue-track' + (i === state.queueIndex ? ' playing' : '');
+
+    const img = document.createElement('img');
+    img.className = 'np-queue-cover';
+    img.src = t.cover || PLACEHOLDER;
+    img.alt = '';
+    img.onerror = () => { img.onerror = null; img.src = PLACEHOLDER; };
+    row.appendChild(img);
+
+    const meta = document.createElement('div');
+    meta.className = 'track-meta';
+    const name = document.createElement('div');
+    name.className = 'np-queue-name';
+    name.textContent = t.title;
+    const sub = document.createElement('div');
+    sub.className = 'np-queue-sub';
+    sub.textContent = t.artist + ' — ' + t.album;
+    meta.appendChild(name);
+    meta.appendChild(sub);
+    row.appendChild(meta);
+
+    row.addEventListener('click', () => playTrack(i));
+    np.content.appendChild(row);
+  });
+}
+
+function cycleRepeat() {
+  state.repeat = state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off';
+  els.audio.loop = state.repeat === 'one';
+  np.repeat.classList.toggle('on', state.repeat !== 'off');
+  np.repeat.textContent = state.repeat === 'one' ? '🔂' : '🔁';
+  np.repeat.title = state.repeat === 'off' ? 'Повтор выключен'
+    : state.repeat === 'all' ? 'Повтор всей очереди' : 'Повтор одного трека';
+}
+
+function toggleShuffle() {
+  state.shuffle = !state.shuffle;
+  np.shuffle.classList.toggle('on', state.shuffle);
 }
 
 els.searchInput.addEventListener('keydown', e => {
@@ -855,21 +1081,29 @@ els.btnPrev.addEventListener('click', prevTrack);
 els.audio.addEventListener('play', () => {
   state.isPlaying = true;
   els.btnPlay.textContent = '⏸';
+  np.play.textContent = '⏸';
 });
 els.audio.addEventListener('pause', () => {
   state.isPlaying = false;
   els.btnPlay.textContent = '▶';
+  np.play.textContent = '▶';
 });
 els.audio.addEventListener('ended', nextTrack);
 els.audio.addEventListener('timeupdate', () => {
   if (els.audio.duration) {
     els.seek.value = Math.round((els.audio.currentTime / els.audio.duration) * 1000);
+    np.seek.value = els.seek.value;
   }
   els.timeCur.textContent = fmtTime(els.audio.currentTime);
+  np.timeCur.textContent = fmtTime(els.audio.currentTime);
+  if (!np.overlay.classList.contains('hidden') && state.npTab === 'lyrics' && state.npSynced) {
+    highlightLyric();
+  }
 });
 els.audio.addEventListener('loadedmetadata', () => {
   els.timeTotal.textContent = isFinite(els.audio.duration) ? fmtTime(els.audio.duration) : 'LIVE';
   els.timeCur.textContent = isFinite(els.audio.duration) ? els.timeCur.textContent : 'LIVE';
+  np.timeTotal.textContent = els.timeTotal.textContent;
 });
 
 els.seek.addEventListener('input', () => {
@@ -901,7 +1135,37 @@ document.addEventListener('keydown', e => {
     nextTrack();
   } else if (e.code === 'ArrowLeft' && e.altKey) {
     prevTrack();
+  } else if (e.code === 'Escape' && !np.overlay.classList.contains('hidden')) {
+    closeNowPlaying();
   }
+});
+
+els.btnExpand.addEventListener('click', openNowPlaying);
+els.playerCover.addEventListener('click', openNowPlaying);
+els.playerTitle.addEventListener('click', openNowPlaying);
+els.playerArtist.addEventListener('click', openNowPlaying);
+els.favCurrent.addEventListener('click', e => e.stopPropagation());
+
+np.close.addEventListener('click', closeNowPlaying);
+np.tabLyrics.addEventListener('click', () => setTab('lyrics'));
+np.tabQueue.addEventListener('click', () => setTab('queue'));
+np.play.addEventListener('click', togglePlay);
+np.prev.addEventListener('click', prevTrack);
+np.next.addEventListener('click', nextTrack);
+np.repeat.addEventListener('click', cycleRepeat);
+np.shuffle.addEventListener('click', toggleShuffle);
+np.seek.addEventListener('input', () => {
+  if (els.audio.duration) {
+    els.audio.currentTime = (np.seek.value / 1000) * els.audio.duration;
+  }
+});
+np.fav.addEventListener('click', () => {
+  const track = state.queue[state.queueIndex];
+  const item = favItemFor(track);
+  if (!item || !els.audio.src) return;
+  toggleFavorite(item);
+  np.fav.textContent = isFavorite(item.identifier) ? '★' : '♡';
+  updateFavCurrent();
 });
 
 renderNav();
