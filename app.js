@@ -117,7 +117,7 @@ async function archiveSearch(query, collection, page) {
       title: first(d.title, 'Без названия'),
       creator: first(d.creator, 'Неизвестный исполнитель')
     }));
-  return { items, hasMore: docs.length >= PAGE_SIZE_ARCHIVE };
+  return { items, hasMore: docs.length >= PAGE_SIZE_ARCHIVE, type: 'albums' };
 }
 
 async function openverseSearch(query, category, page) {
@@ -141,7 +141,32 @@ async function openverseSearch(query, category, page) {
       album: (r.audio_set && r.audio_set.title) || 'Openverse (CC)'
     }));
   const hasMore = typeof data.page_count === 'number' ? page < data.page_count : results.length >= PAGE_SIZE_OPENVERSE;
-  return { items, hasMore };
+  return { items, hasMore, type: 'tracks' };
+}
+
+async function archiveTrackSearch(query, collection, page) {
+  const albumRes = await archiveSearch(query, collection, page);
+  const metas = await Promise.all(albumRes.items.map(a =>
+    fetchJson(ARCHIVE_API + '/metadata/' + encodeURIComponent(a.identifier))
+      .then(m => ({ album: a, files: pickAudioFiles(m) }))
+      .catch(() => null)
+  ));
+  const tracks = [];
+  metas.forEach(res => {
+    if (!res) return;
+    res.files.slice(0, 10).forEach(t => {
+      tracks.push({
+        url: fileUrl(res.album.identifier, t.name),
+        title: t.title,
+        artist: res.album.creator,
+        duration: t.length,
+        cover: coverUrl(res.album.identifier),
+        album: res.album.title,
+        identifier: res.album.identifier
+      });
+    });
+  });
+  return { items: tracks, hasMore: albumRes.hasMore, type: 'tracks' };
 }
 
 function pickAudioFiles(metadata) {
@@ -269,14 +294,14 @@ function renderMoreButton(container) {
   const btn = document.createElement('button');
   btn.className = 'more-btn';
   btn.textContent = 'Загрузить ещё';
-  btn.addEventListener('click', () => loadMore(container));
+  btn.addEventListener('click', () => loadMore());
   container.appendChild(btn);
 }
 
-async function loadMore(container) {
+async function loadMore() {
   const view = state.view;
-  if (!view.loadPage || view.loading || !view.hasMore) return;
-  const btn = container.querySelector(':scope > .more-btn');
+  if (!view.loadPage || view.loading || !view.hasMore || !view.listWrap) return;
+  const btn = els.content.querySelector(':scope > .more-btn');
   view.loading = true;
   if (btn) {
     btn.disabled = true;
@@ -285,12 +310,12 @@ async function loadMore(container) {
   setStatus('Загрузка…', 'busy');
   try {
     const nextPage = view.page + 1;
-    const { items, hasMore } = await view.loadPage(nextPage);
+    const res = await view.loadPage(nextPage);
     if (state.view !== view) return;
     view.page = nextPage;
-    view.hasMore = hasMore;
-    renderCards(container, items, view.onOpen);
-    if (!hasMore && btn) btn.remove();
+    view.hasMore = res.hasMore;
+    view.renderFn(view.listWrap, res.items);
+    if (!view.hasMore && btn) btn.remove();
     if (btn) {
       btn.disabled = false;
       btn.textContent = 'Загрузить ещё';
@@ -307,7 +332,7 @@ async function loadMore(container) {
   }
 }
 
-async function runSearchView({ title, loader, onOpen, viewExtras }) {
+async function runSearchView({ title, loader, onOpen, viewExtras, titleExtras }) {
   const seq = ++state.searchSeq;
   state.view = Object.assign(
     { type: 'search', page: 1, hasMore: false, loading: false, seq, onOpen },
@@ -319,23 +344,31 @@ async function runSearchView({ title, loader, onOpen, viewExtras }) {
 
   const titleEl = document.createElement('h2');
   titleEl.className = 'section-title';
-  titleEl.textContent = title;
+  titleEl.appendChild(document.createTextNode(title));
+  if (titleExtras) titleExtras(titleEl);
   els.content.appendChild(titleEl);
 
   const listWrap = document.createElement('div');
   els.content.appendChild(listWrap);
+  state.view.listWrap = listWrap;
 
   try {
-    const { items, hasMore } = await loader(1);
+    const res = await loader(1);
     if (seq !== state.searchSeq) return;
-    state.view.hasMore = hasMore;
+    state.view.hasMore = res.hasMore;
     state.view.loadPage = loader;
-    if (!items.length) {
+    state.view.renderFn = res.type === 'tracks'
+      ? (container, items) => renderTrackList(container, items, { append: true, withSub: true })
+      : (container, items) => renderCards(container, items, state.view.onOpen || openAlbum);
+    if (res.type === 'tracks') {
+      state.view.tracks = (state.view.tracks || []).concat(res.items);
+    }
+    if (!res.items.length) {
       renderEmpty(listWrap, 'Ничего не найдено. Попробуйте другой запрос.');
     } else {
-      renderCards(listWrap, items, onOpen);
+      state.view.renderFn(listWrap, res.items);
     }
-    if (hasMore) renderMoreButton(els.content);
+    if (res.hasMore) renderMoreButton(els.content);
     setStatus('Готов', '');
   } catch (e) {
     if (seq !== state.searchSeq) return;
@@ -344,15 +377,32 @@ async function runSearchView({ title, loader, onOpen, viewExtras }) {
   }
 }
 
-function runSearch(query, collection) {
+function runSearch(query, collection, mode) {
+  const m = mode || (query ? 'tracks' : 'albums');
   const title = collection
     ? collection.name + (query ? ' — «' + query + '»' : '')
     : 'Результаты: «' + query + '»';
   runSearchView({
     title,
-    loader: page => archiveSearch(query, collection ? collection.id : null, page),
+    loader: page => m === 'tracks'
+      ? archiveTrackSearch(query, collection ? collection.id : null, page)
+      : archiveSearch(query, collection ? collection.id : null, page),
     onOpen: openAlbum,
-    viewExtras: { kind: 'archive', query, collectionId: collection ? collection.id : null }
+    viewExtras: {
+      kind: 'archive',
+      query,
+      collectionId: collection ? collection.id : null,
+      mode: m,
+      queueLabel: 'Поиск: «' + query + '»'
+    },
+    titleExtras: titleEl => {
+      const toggle = document.createElement('button');
+      toggle.className = 'back';
+      toggle.style.marginLeft = '10px';
+      toggle.textContent = m === 'tracks' ? 'Показать альбомы' : 'Показать треки';
+      toggle.addEventListener('click', () => runSearch(query, collection, m === 'tracks' ? 'albums' : 'tracks'));
+      titleEl.appendChild(toggle);
+    }
   });
 }
 
@@ -362,7 +412,7 @@ function showOpenverse(kind) {
     title: section.name,
     loader: page => openverseSearch('', section.category, page),
     onOpen: openAlbum,
-    viewExtras: { kind: 'openverse', query: '', ovKind: kind }
+    viewExtras: { kind: 'openverse', query: '', ovKind: kind, queueLabel: section.name }
   });
 }
 
@@ -372,7 +422,7 @@ function runOpenverseSearch(query, kind) {
     title: section.name + ' — «' + query + '»',
     loader: page => openverseSearch(query, section.category, page),
     onOpen: openAlbum,
-    viewExtras: { kind: 'openverse', query, ovKind: kind }
+    viewExtras: { kind: 'openverse', query, ovKind: kind, queueLabel: 'Поиск: «' + query + '»' }
   });
 }
 
@@ -479,9 +529,12 @@ async function openAlbum(item) {
 
   try {
     const tracks = await loadAlbumTracks(item);
+    state.view.albumQueue = tracks;
+    state.view.queueLabel = item.title;
     state.queue = tracks;
+    state.queueIndex = -1;
     state.queueLabel = item.title;
-    renderTrackList(list, tracks);
+    renderTrackList(els.content, tracks, {});
     setStatus(tracks.length + ' трек(ов) · ' + item.title, '');
   } catch (e) {
     renderEmpty(els.content, 'Не удалось открыть: ' + e.message);
@@ -489,30 +542,63 @@ async function openAlbum(item) {
   }
 }
 
-function renderTrackList(list, tracks) {
-  list.innerHTML = '';
+function renderTrackList(container, tracks, opts) {
+  const o = opts || {};
+  let list = container.querySelector(':scope > .track-list');
+  if (!list) {
+    list = document.createElement('div');
+    list.className = 'track-list';
+    container.appendChild(list);
+  }
+  if (!o.append) list.innerHTML = '';
+  const offset = list.querySelectorAll('.track').length;
+  const view = state.view;
   tracks.forEach((track, i) => {
+    const idx = offset + i;
+    const isActive = state.queueIndex === idx && state.queueLabel === view.queueLabel;
     const row = document.createElement('div');
-    row.className = 'track' + (state.queueIndex === i ? ' playing' : '');
+    row.className = 'track' + (isActive ? ' playing' : '');
 
     const num = document.createElement('span');
     num.className = 'track-num';
-    num.textContent = String(i + 1);
+    num.textContent = String(idx + 1);
     row.appendChild(num);
+
+    const meta = document.createElement('div');
+    meta.className = 'track-meta';
 
     const name = document.createElement('span');
     name.className = 'track-name';
     name.textContent = track.title;
-    row.appendChild(name);
+    meta.appendChild(name);
+
+    if (o.withSub) {
+      const sub = document.createElement('div');
+      sub.className = 'track-sub';
+      sub.textContent = track.artist + ' — ' + track.album;
+      meta.appendChild(sub);
+    }
+    row.appendChild(meta);
 
     const dur = document.createElement('span');
     dur.className = 'track-dur';
     dur.textContent = track.duration || '';
     row.appendChild(dur);
 
-    row.addEventListener('click', () => playTrack(i));
+    row.addEventListener('click', () => playRow(idx));
     list.appendChild(row);
   });
+}
+
+function playRow(index) {
+  const view = state.view;
+  if (view.albumQueue) {
+    state.queue = view.albumQueue;
+  } else if (view.tracks) {
+    state.queue = view.tracks;
+  }
+  if (view.queueLabel) state.queueLabel = view.queueLabel;
+  playTrack(index);
 }
 
 function playTrack(index) {
@@ -527,8 +613,11 @@ function playTrack(index) {
   els.playerTitle.textContent = track.title;
   els.playerArtist.textContent = track.artist + ' — ' + track.album;
   updateFavCurrent();
-  const list = els.content.querySelector('.track-list');
-  if (list && state.queueLabel) renderTrackList(list, state.queue);
+  if (state.queueLabel) {
+    renderTrackList(els.content, state.queue, {
+      withSub: !!state.view.tracks && !state.view.albumQueue
+    });
+  }
 }
 
 function togglePlay() {
@@ -608,8 +697,11 @@ els.volume.addEventListener('input', () => {
 els.audio.volume = 0.8;
 
 els.content.addEventListener('scroll', () => {
+  const view = state.view;
+  if (!view.loadPage || view.loading || !view.hasMore) return;
+  if (els.content.scrollHeight <= els.content.clientHeight + 100) return;
   if (els.content.scrollTop + els.content.clientHeight >= els.content.scrollHeight - 500) {
-    loadMore(els.content);
+    loadMore();
   }
 });
 
