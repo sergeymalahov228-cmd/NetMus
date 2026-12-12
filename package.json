@@ -1,0 +1,22 @@
+{
+  "name": "netmus",
+  "productName": "NetMus",
+  "version": "1.0.0",
+  "description": "NetMus — desktop music player streaming free music from the Internet Archive",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "keywords": [
+    "music",
+    "player",
+    "electron",
+    "internet-archive",
+    "free-music"
+  ],
+  "author": "sergeymalahov228-cmd",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^33.2.0"
+  }
+}
