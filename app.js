@@ -1,4 +1,7 @@
-const API = 'https://archive.org';
+const ARCHIVE_API = 'https://archive.org';
+const OPENVERSE_API = 'https://api.openverse.org';
+const PAGE_SIZE_ARCHIVE = 24;
+const PAGE_SIZE_OPENVERSE = 20;
 
 const COLLECTIONS = [
   { id: 'etree', name: 'Live Music Archive', icon: '🎤' },
@@ -6,6 +9,15 @@ const COLLECTIONS = [
   { id: 'musopen', name: 'Классика (Musopen)', icon: '🎻' },
   { id: 'georgeblood', name: '78 rpm и валики', icon: '📻' }
 ];
+
+const OPENVERSE_SECTIONS = {
+  music: { name: 'Музыка (Openverse, CC)', icon: '🎵', category: 'music' },
+  sounds: { name: 'Звуки и эффекты (Openverse, CC)', icon: '🔊', category: 'sound_effect' }
+};
+
+const PLACEHOLDER = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><rect width="160" height="160" fill="#242836"/><text x="80" y="96" font-size="52" text-anchor="middle" fill="#9aa0b4">\u266A</text></svg>'
+);
 
 const els = {
   nav: document.getElementById('nav'),
@@ -65,12 +77,17 @@ function fmtTime(seconds) {
   return m + ':' + String(s).padStart(2, '0');
 }
 
+function first(value, fallback) {
+  if (Array.isArray(value)) return value[0] || fallback || '';
+  return value || fallback || '';
+}
+
 function coverUrl(identifier) {
-  return API + '/services/img/' + encodeURIComponent(identifier);
+  return ARCHIVE_API + '/services/img/' + encodeURIComponent(identifier);
 }
 
 function fileUrl(identifier, name) {
-  return API + '/download/' + encodeURIComponent(identifier) + '/' + name.split('/').map(encodeURIComponent).join('/');
+  return ARCHIVE_API + '/download/' + encodeURIComponent(identifier) + '/' + name.split('/').map(encodeURIComponent).join('/');
 }
 
 async function fetchJson(url) {
@@ -79,26 +96,52 @@ async function fetchJson(url) {
   return res.json();
 }
 
-async function searchItems(query, collection) {
+async function archiveSearch(query, collection, page) {
   const clauses = ['mediatype:(audio)'];
   if (collection) clauses.push('collection:(' + collection + ')');
   if (query) clauses.push('(' + query + ')');
   const params = new URLSearchParams();
   params.set('q', clauses.join(' AND '));
-  [['identifier'], ['title'], ['creator'], ['downloads']].forEach(f => params.append('fl[]', f[0]));
+  ['identifier', 'title', 'creator', 'downloads'].forEach(f => params.append('fl[]', f));
   params.append('sort[]', 'downloads desc');
-  params.set('rows', '36');
-  params.set('page', '1');
+  params.set('rows', String(PAGE_SIZE_ARCHIVE));
+  params.set('page', String(page));
   params.set('output', 'json');
-  const data = await fetchJson(API + '/advancedsearch.php?' + params.toString());
+  const data = await fetchJson(ARCHIVE_API + '/advancedsearch.php?' + params.toString());
   const docs = (data.response && data.response.docs) || [];
-  return docs
+  const items = docs
     .filter(d => d.identifier && d.title)
     .map(d => ({
+      source: 'archive',
       identifier: d.identifier,
-      title: Array.isArray(d.title) ? d.title[0] : d.title,
-      creator: Array.isArray(d.creator) ? d.creator[0] : (d.creator || 'Неизвестный исполнитель')
+      title: first(d.title, 'Без названия'),
+      creator: first(d.creator, 'Неизвестный исполнитель')
     }));
+  return { items, hasMore: docs.length >= PAGE_SIZE_ARCHIVE };
+}
+
+async function openverseSearch(query, category, page) {
+  const params = new URLSearchParams();
+  if (query) params.set('q', query);
+  if (category) params.set('category', category);
+  params.set('page', String(page));
+  params.set('page_size', String(PAGE_SIZE_OPENVERSE));
+  const data = await fetchJson(OPENVERSE_API + '/v1/audio/?' + params.toString());
+  const results = data.results || [];
+  const items = results
+    .filter(r => r.url)
+    .map(r => ({
+      source: 'openverse',
+      identifier: r.id,
+      title: r.title || 'Без названия',
+      creator: r.creator || r.provider || 'Неизвестный автор',
+      url: r.url,
+      duration: r.duration ? fmtTime(r.duration / 1000) : '',
+      cover: r.thumbnail || '',
+      album: (r.audio_set && r.audio_set.title) || 'Openverse (CC)'
+    }));
+  const hasMore = typeof data.page_count === 'number' ? page < data.page_count : results.length >= PAGE_SIZE_OPENVERSE;
+  return { items, hasMore };
 }
 
 function pickAudioFiles(metadata) {
@@ -115,7 +158,18 @@ function pickAudioFiles(metadata) {
 }
 
 async function loadAlbumTracks(item) {
-  const metadata = await fetchJson(API + '/metadata/' + encodeURIComponent(item.identifier));
+  if (item.source === 'openverse') {
+    return [{
+      url: item.url,
+      title: item.title,
+      artist: item.creator,
+      duration: item.duration || '',
+      cover: item.cover || PLACEHOLDER,
+      album: item.album,
+      identifier: item.identifier
+    }];
+  }
+  const metadata = await fetchJson(ARCHIVE_API + '/metadata/' + encodeURIComponent(item.identifier));
   const tracks = pickAudioFiles(metadata);
   if (!tracks.length) throw new Error('В этом альбоме нет MP3-дорожек');
   return tracks.map(t => ({
@@ -143,46 +197,65 @@ function renderNav() {
     els.nav.appendChild(btn);
   });
   COLLECTIONS.forEach(c => {
+    const active = state.view.type === 'search' && state.view.kind === 'archive' && state.view.collectionId === c.id;
     const btn = document.createElement('button');
-    btn.className = 'nav-item' + (state.view.type === 'collection' && state.view.id === c.id ? ' active' : '');
+    btn.className = 'nav-item' + (active ? ' active' : '');
     btn.innerHTML = '<span>' + c.icon + '</span><span>' + c.name + '</span>';
     btn.addEventListener('click', () => showCollection(c));
     els.nav.appendChild(btn);
   });
+  Object.keys(OPENVERSE_SECTIONS).forEach(key => {
+    const section = OPENVERSE_SECTIONS[key];
+    const active = state.view.type === 'search' && state.view.kind === 'openverse' && state.view.ovKind === key;
+    const btn = document.createElement('button');
+    btn.className = 'nav-item' + (active ? ' active' : '');
+    btn.innerHTML = '<span>' + section.icon + '</span><span>' + section.name + '</span>';
+    btn.addEventListener('click', () => showOpenverse(key));
+    els.nav.appendChild(btn);
+  });
+}
+
+function makeCard(item, onOpen) {
+  const card = document.createElement('div');
+  card.className = 'card';
+
+  const img = document.createElement('img');
+  img.className = 'card-cover';
+  img.loading = 'lazy';
+  img.src = item.source === 'openverse' ? (item.cover || PLACEHOLDER) : coverUrl(item.identifier);
+  img.alt = '';
+  img.onerror = () => {
+    img.onerror = null;
+    img.src = PLACEHOLDER;
+  };
+  card.appendChild(img);
+
+  const body = document.createElement('div');
+  body.className = 'card-body';
+
+  const title = document.createElement('div');
+  title.className = 'card-title';
+  title.textContent = item.title;
+  body.appendChild(title);
+
+  const sub = document.createElement('div');
+  sub.className = 'card-sub';
+  sub.textContent = item.source === 'openverse' ? item.creator + ' · трек' : item.creator;
+  body.appendChild(sub);
+
+  card.appendChild(body);
+  card.addEventListener('click', () => onOpen(item));
+  return card;
 }
 
 function renderCards(container, items, onOpen) {
-  const cards = document.createElement('div');
-  cards.className = 'cards';
-  items.forEach(item => {
-    const card = document.createElement('div');
-    card.className = 'card';
-
-    const img = document.createElement('img');
-    img.className = 'card-cover';
-    img.loading = 'lazy';
-    img.src = coverUrl(item.identifier);
-    img.alt = '';
-    card.appendChild(img);
-
-    const body = document.createElement('div');
-    body.className = 'card-body';
-
-    const title = document.createElement('div');
-    title.className = 'card-title';
-    title.textContent = item.title;
-    body.appendChild(title);
-
-    const sub = document.createElement('div');
-    sub.className = 'card-sub';
-    sub.textContent = item.creator;
-    body.appendChild(sub);
-
-    card.appendChild(body);
-    card.addEventListener('click', () => onOpen(item));
-    cards.appendChild(card);
-  });
-  container.appendChild(cards);
+  let cards = container.querySelector(':scope > .cards');
+  if (!cards) {
+    cards = document.createElement('div');
+    cards.className = 'cards';
+    container.appendChild(cards);
+  }
+  items.forEach(item => cards.appendChild(makeCard(item, onOpen)));
 }
 
 function renderEmpty(container, text) {
@@ -192,19 +265,136 @@ function renderEmpty(container, text) {
   container.appendChild(div);
 }
 
+function renderMoreButton(container) {
+  const btn = document.createElement('button');
+  btn.className = 'more-btn';
+  btn.textContent = 'Загрузить ещё';
+  btn.addEventListener('click', () => loadMore(container));
+  container.appendChild(btn);
+}
+
+async function loadMore(container) {
+  const view = state.view;
+  if (!view.loadPage || view.loading || !view.hasMore) return;
+  const btn = container.querySelector(':scope > .more-btn');
+  view.loading = true;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Загрузка…';
+  }
+  setStatus('Загрузка…', 'busy');
+  try {
+    const nextPage = view.page + 1;
+    const { items, hasMore } = await view.loadPage(nextPage);
+    if (state.view !== view) return;
+    view.page = nextPage;
+    view.hasMore = hasMore;
+    renderCards(container, items, view.onOpen);
+    if (!hasMore && btn) btn.remove();
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Загрузить ещё';
+    }
+    setStatus('Готов', '');
+  } catch (e) {
+    if (state.view === view) setStatus('Ошибка сети: ' + e.message, 'error');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Повторить загрузку';
+    }
+  } finally {
+    view.loading = false;
+  }
+}
+
+async function runSearchView({ title, loader, onOpen, viewExtras }) {
+  const seq = ++state.searchSeq;
+  state.view = Object.assign(
+    { type: 'search', page: 1, hasMore: false, loading: false, seq, onOpen },
+    viewExtras
+  );
+  renderNav();
+  els.content.innerHTML = '';
+  setStatus('Загрузка…', 'busy');
+
+  const titleEl = document.createElement('h2');
+  titleEl.className = 'section-title';
+  titleEl.textContent = title;
+  els.content.appendChild(titleEl);
+
+  const listWrap = document.createElement('div');
+  els.content.appendChild(listWrap);
+
+  try {
+    const { items, hasMore } = await loader(1);
+    if (seq !== state.searchSeq) return;
+    state.view.hasMore = hasMore;
+    state.view.loadPage = loader;
+    if (!items.length) {
+      renderEmpty(listWrap, 'Ничего не найдено. Попробуйте другой запрос.');
+    } else {
+      renderCards(listWrap, items, onOpen);
+    }
+    if (hasMore) renderMoreButton(els.content);
+    setStatus('Готов', '');
+  } catch (e) {
+    if (seq !== state.searchSeq) return;
+    renderEmpty(listWrap, 'Ошибка сети: ' + e.message + '. Проверьте подключение к интернету.');
+    setStatus('Ошибка сети', 'error');
+  }
+}
+
+function runSearch(query, collection) {
+  const title = collection
+    ? collection.name + (query ? ' — «' + query + '»' : '')
+    : 'Результаты: «' + query + '»';
+  runSearchView({
+    title,
+    loader: page => archiveSearch(query, collection ? collection.id : null, page),
+    onOpen: openAlbum,
+    viewExtras: { kind: 'archive', query, collectionId: collection ? collection.id : null }
+  });
+}
+
+function showOpenverse(kind) {
+  const section = OPENVERSE_SECTIONS[kind];
+  runSearchView({
+    title: section.name,
+    loader: page => openverseSearch('', section.category, page),
+    onOpen: openAlbum,
+    viewExtras: { kind: 'openverse', query: '', ovKind: kind }
+  });
+}
+
+function runOpenverseSearch(query, kind) {
+  const section = OPENVERSE_SECTIONS[kind];
+  runSearchView({
+    title: section.name + ' — «' + query + '»',
+    loader: page => openverseSearch(query, section.category, page),
+    onOpen: openAlbum,
+    viewExtras: { kind: 'openverse', query, ovKind: kind }
+  });
+}
+
 async function showHome() {
   state.view = { type: 'home' };
   renderNav();
   els.content.innerHTML = '';
   setStatus('Загрузка…', 'busy');
 
-  for (const c of COLLECTIONS.slice(0, 2)) {
+  const sections = [
+    { title: 'Live Music Archive', loader: () => archiveSearch('', 'etree', 1) },
+    { title: 'Netlabels (CC)', loader: () => archiveSearch('', 'netlabels', 1) },
+    { title: OPENVERSE_SECTIONS.music.name, loader: () => openverseSearch('', OPENVERSE_SECTIONS.music.category, 1) }
+  ];
+
+  for (const s of sections) {
     const title = document.createElement('h2');
     title.className = 'section-title';
-    title.textContent = c.name;
+    title.textContent = s.title;
     els.content.appendChild(title);
     try {
-      const items = await searchItems('', c.id);
+      const { items } = await s.loader();
       if (items.length) {
         renderCards(els.content, items.slice(0, 12), openAlbum);
       } else {
@@ -231,45 +421,16 @@ function showFavorites() {
   els.content.appendChild(title);
 
   if (!state.favorites.length) {
-    renderEmpty(els.content, 'Пока пусто. Нажимайте ♡ на альбомах, чтобы сохранить их здесь.');
+    renderEmpty(els.content, 'Пока пусто. Нажимайте ☆ на альбомах, чтобы сохранить их здесь.');
     return;
   }
   renderCards(els.content, state.favorites, openAlbum);
 }
 
-async function runSearch(query, collection) {
-  const seq = ++state.searchSeq;
-  state.view = { type: 'search', query, collection: collection ? collection.id : null };
-  renderNav();
-  els.content.innerHTML = '';
-  setStatus('Поиск…', 'busy');
-
-  const title = document.createElement('h2');
-  title.className = 'section-title';
-  title.textContent = collection
-    ? collection.name + (query ? ' — «' + query + '»' : '')
-    : 'Результаты: «' + query + '»';
-  els.content.appendChild(title);
-
-  try {
-    const items = await searchItems(query, collection ? collection.id : null);
-    if (seq !== state.searchSeq) return;
-    if (!items.length) {
-      renderEmpty(els.content, 'Ничего не найдено. Попробуйте другой запрос.');
-    } else {
-      renderCards(els.content, items, openAlbum);
-    }
-    setStatus('Готов', '');
-  } catch (e) {
-    if (seq !== state.searchSeq) return;
-    renderEmpty(els.content, 'Ошибка сети: ' + e.message + '. Проверьте подключение к интернету.');
-    setStatus('Ошибка сети', 'error');
-  }
-}
-
 async function openAlbum(item) {
+  const isSingle = item.source === 'openverse';
   els.content.innerHTML = '';
-  setStatus('Загрузка треков…', 'busy');
+  setStatus(isSingle ? 'Открываю трек…' : 'Загрузка треков…', 'busy');
 
   const title = document.createElement('h2');
   title.className = 'section-title';
@@ -279,9 +440,9 @@ async function openAlbum(item) {
   back.textContent = '← Назад';
   back.addEventListener('click', () => {
     if (state.view.type === 'search') {
-      const col = COLLECTIONS.find(c => c.id === state.view.collection);
-      if (col) showCollection(col);
-      else runSearch(state.view.query, null);
+      if (state.view.kind === 'openverse') showOpenverse(state.view.ovKind);
+      else if (state.view.collectionId) showCollection(COLLECTIONS.find(c => c.id === state.view.collectionId));
+      else runSearch(state.view.query || '', null);
     } else if (state.view.type === 'favorites') {
       showFavorites();
     } else {
@@ -295,7 +456,9 @@ async function openAlbum(item) {
   sub.className = 'empty';
   sub.style.padding = '0 0 16px';
   sub.style.textAlign = 'left';
-  sub.textContent = item.creator + ' · ' + item.identifier;
+  sub.textContent = isSingle
+    ? item.creator + ' · ' + item.album
+    : item.creator + ' · ' + item.identifier;
 
   const favBtn = document.createElement('button');
   favBtn.className = 'back';
@@ -321,7 +484,7 @@ async function openAlbum(item) {
     renderTrackList(list, tracks);
     setStatus(tracks.length + ' трек(ов) · ' + item.title, '');
   } catch (e) {
-    renderEmpty(els.content, 'Не удалось открыть альбом: ' + e.message);
+    renderEmpty(els.content, 'Не удалось открыть: ' + e.message);
     setStatus('Ошибка', 'error');
   }
 }
@@ -396,13 +559,18 @@ function toggleFavorite(item) {
 }
 
 function updateFavCurrent() {
-  els.favCurrent.textContent = els.audio.src && isFavorite(state.queue[state.queueIndex]?.identifier) ? '★' : '♡';
+  const current = state.queue[state.queueIndex];
+  els.favCurrent.textContent = els.audio.src && current && isFavorite(current.identifier) ? '★' : '♡';
 }
 
 els.searchInput.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && els.searchInput.value.trim()) {
-    runSearch(els.searchInput.value.trim(), null);
-  }
+  if (e.key !== 'Enter' || !els.searchInput.value.trim()) return;
+  const query = els.searchInput.value.trim();
+  const view = state.view;
+  if (view.type === 'search' && view.kind === 'openverse') runOpenverseSearch(query, view.ovKind);
+  else runSearch(query, view.type === 'search' && view.kind === 'archive' && view.collectionId
+    ? COLLECTIONS.find(c => c.id === view.collectionId)
+    : null);
 });
 
 els.btnPlay.addEventListener('click', togglePlay);
@@ -438,6 +606,12 @@ els.volume.addEventListener('input', () => {
   els.audio.volume = els.volume.value / 100;
 });
 els.audio.volume = 0.8;
+
+els.content.addEventListener('scroll', () => {
+  if (els.content.scrollTop + els.content.clientHeight >= els.content.scrollHeight - 500) {
+    loadMore(els.content);
+  }
+});
 
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;
