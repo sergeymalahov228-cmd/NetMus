@@ -1,5 +1,17 @@
 const ARCHIVE_API = 'https://archive.org';
 const OPENVERSE_API = 'https://api.openverse.org';
+const CCMIXTER_API = 'https://ccmixter.org/api/query';
+
+const RADIO_STATIONS = [
+  { id: 'groovesalad', name: 'Groove Salad', genre: 'Ambient / Chill', url: 'https://ice1.somafm.com/groovesalad-128-mp3', from: '#7c3aed', to: '#4f46e5' },
+  { id: 'dronezone', name: 'Drone Zone', genre: 'Ambient Space', url: 'https://ice1.somafm.com/dronezone-128-mp3', from: '#6d28d9', to: '#1e3a8a' },
+  { id: 'indiepop', name: 'Indie Pop Rocks!', genre: 'Indie Pop', url: 'https://ice1.somafm.com/indiepop-128-mp3', from: '#a855f7', to: '#db2777' },
+  { id: 'beatblender', name: 'Beat Blender', genre: 'Deep House', url: 'https://ice1.somafm.com/beatblender-128-mp3', from: '#9333ea', to: '#7c3aed' },
+  { id: 'lush', name: 'Lush', genre: 'Vocal Chill', url: 'https://ice1.somafm.com/lush-128-mp3', from: '#c026d3', to: '#7c3aed' },
+  { id: 'fluid', name: 'Fluid', genre: 'Instrumental Hip Hop', url: 'https://ice1.somafm.com/fluid-128-mp3', from: '#8b5cf6', to: '#2563eb' },
+  { id: 'seventies', name: 'Seventies', genre: '70s Classic Rock', url: 'https://ice1.somafm.com/seventies-128-mp3', from: '#d946ef', to: '#9333ea' },
+  { id: 'u80s', name: 'Underground 80s', genre: '80s Synth Pop', url: 'https://ice1.somafm.com/u80s-128-mp3', from: '#7c3aed', to: '#c026d3' }
+];
 const PAGE_SIZE_ARCHIVE = 24;
 const PAGE_SIZE_OPENVERSE = 20;
 
@@ -144,6 +156,32 @@ async function openverseSearch(query, category, page) {
   return { items, hasMore, type: 'tracks' };
 }
 
+async function ccmixterSearch(query, limit) {
+  const params = new URLSearchParams();
+  params.set('f', 'json');
+  params.set('limit', String(limit || 30));
+  if (query) params.set('search', query);
+  const data = await fetchJson(CCMIXTER_API + '?' + params.toString());
+  const items = (Array.isArray(data) ? data : [])
+    .filter(u => u.files && u.files.length)
+    .map(u => {
+      const mp3 = u.files.find(f => /mp3/.test((f.file_format_info && f.file_format_info.mime_type) || '') || /\.mp3$/i.test(f.file_name || '')) || u.files[0];
+      const dur = mp3.file_format_info && mp3.file_format_info.ps;
+      return {
+        source: 'ccmixter',
+        identifier: String(u.upload_id),
+        title: u.upload_name,
+        creator: (u.upload_extra && u.upload_extra.featuring) || u.user_real_name || u.user_name || 'Неизвестный автор',
+        url: mp3.download_url,
+        duration: dur && /^\d+:\d+$/.test(dur) ? dur : '',
+        cover: '',
+        album: 'ccMixter (CC)'
+      };
+    })
+    .filter(t => t.url);
+  return { items, hasMore: false, type: 'tracks' };
+}
+
 async function archiveTrackSearch(query, collection, page) {
   const albumRes = await archiveSearch(query, collection, page);
   const metas = await Promise.all(albumRes.items.map(a =>
@@ -183,7 +221,7 @@ function pickAudioFiles(metadata) {
 }
 
 async function loadAlbumTracks(item) {
-  if (item.source === 'openverse') {
+  if (item.source === 'openverse' || item.source === 'ccmixter') {
     return [{
       url: item.url,
       title: item.title,
@@ -237,6 +275,110 @@ function renderNav() {
     btn.innerHTML = '<span>' + section.icon + '</span><span>' + section.name + '</span>';
     btn.addEventListener('click', () => showOpenverse(key));
     els.nav.appendChild(btn);
+  });
+
+  const ccmBtn = document.createElement('button');
+  ccmBtn.className = 'nav-item' + (state.view.type === 'search' && state.view.kind === 'ccmixter' ? ' active' : '');
+  ccmBtn.innerHTML = '<span>🌀</span><span>ccMixter (CC)</span>';
+  ccmBtn.addEventListener('click', () => showCcmixter());
+  els.nav.appendChild(ccmBtn);
+
+  const radioBtn = document.createElement('button');
+  radioBtn.className = 'nav-item' + (state.view.type === 'radio' ? ' active' : '');
+  radioBtn.innerHTML = '<span>📻</span><span>Радио (SomaFM)</span>';
+  radioBtn.addEventListener('click', () => showRadio());
+  els.nav.appendChild(radioBtn);
+}
+
+function stationCover(st) {
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160">' +
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
+    '<stop offset="0" stop-color="' + st.from + '"/><stop offset="1" stop-color="' + st.to + '"/>' +
+    '</linearGradient></defs>' +
+    '<rect width="160" height="160" fill="url(#g)"/>' +
+    '<text x="80" y="98" font-size="56" text-anchor="middle" fill="rgba(255,255,255,0.9)">\u266A</text></svg>'
+  );
+}
+
+function showRadio() {
+  state.view = { type: 'radio', queueLabel: 'Радио' };
+  renderNav();
+  els.content.innerHTML = '';
+  setStatus('Готов', '');
+
+  const title = document.createElement('h2');
+  title.className = 'section-title';
+  title.textContent = 'Радио (SomaFM)';
+  els.content.appendChild(title);
+
+  const sub = document.createElement('div');
+  sub.className = 'empty';
+  sub.style.padding = '0 0 18px';
+  sub.style.textAlign = 'left';
+  sub.textContent = 'Прямые эфиры независимого интернет-радио SomaFM. Нажмите на станцию, чтобы слушать.';
+  els.content.appendChild(sub);
+
+  const cards = document.createElement('div');
+  cards.className = 'cards';
+  RADIO_STATIONS.forEach(st => {
+    const card = document.createElement('div');
+    card.className = 'card';
+
+    const img = document.createElement('img');
+    img.className = 'card-cover';
+    img.src = stationCover(st);
+    img.alt = '';
+    card.appendChild(img);
+
+    const body = document.createElement('div');
+    body.className = 'card-body';
+    const t = document.createElement('div');
+    t.className = 'card-title';
+    t.textContent = st.name;
+    const s = document.createElement('div');
+    s.className = 'card-sub';
+    s.textContent = st.genre + ' · LIVE';
+    body.appendChild(t);
+    body.appendChild(s);
+    card.appendChild(body);
+
+    card.addEventListener('click', () => playStation(st));
+    cards.appendChild(card);
+  });
+  els.content.appendChild(cards);
+}
+
+function playStation(st) {
+  state.queue = [{
+    url: st.url,
+    title: st.name,
+    artist: 'SomaFM радио',
+    duration: 'LIVE',
+    cover: stationCover(st),
+    album: st.genre,
+    identifier: st.id
+  }];
+  state.queueLabel = 'Радио';
+  state.view.queueLabel = 'Радио';
+  playTrack(0);
+}
+
+function showCcmixter() {
+  runSearchView({
+    title: 'ccMixter — CC ремиксы',
+    loader: page => ccmixterSearch('', 30),
+    onOpen: openAlbum,
+    viewExtras: { kind: 'ccmixter', query: '', queueLabel: 'ccMixter' }
+  });
+}
+
+function runCcmixterSearch(query) {
+  runSearchView({
+    title: 'ccMixter — «' + query + '»',
+    loader: page => ccmixterSearch(query, 30),
+    onOpen: openAlbum,
+    viewExtras: { kind: 'ccmixter', query, queueLabel: 'Поиск: «' + query + '»' }
   });
 }
 
@@ -522,6 +664,7 @@ async function openAlbum(item) {
   back.addEventListener('click', () => {
     if (state.view.type === 'search') {
       if (state.view.kind === 'openverse') showOpenverse(state.view.ovKind);
+      else if (state.view.kind === 'ccmixter') showCcmixter();
       else if (state.view.collectionId) showCollection(COLLECTIONS.find(c => c.id === state.view.collectionId));
       else runSearch(state.view.query || '', null);
     } else if (state.view.type === 'favorites') {
@@ -699,6 +842,7 @@ els.searchInput.addEventListener('keydown', e => {
   const query = els.searchInput.value.trim();
   const view = state.view;
   if (view.type === 'search' && view.kind === 'openverse') runOpenverseSearch(query, view.ovKind);
+  else if (view.type === 'search' && view.kind === 'ccmixter') runCcmixterSearch(query);
   else runSearch(query, view.type === 'search' && view.kind === 'archive' && view.collectionId
     ? COLLECTIONS.find(c => c.id === view.collectionId)
     : null);
@@ -724,7 +868,8 @@ els.audio.addEventListener('timeupdate', () => {
   els.timeCur.textContent = fmtTime(els.audio.currentTime);
 });
 els.audio.addEventListener('loadedmetadata', () => {
-  els.timeTotal.textContent = fmtTime(els.audio.duration);
+  els.timeTotal.textContent = isFinite(els.audio.duration) ? fmtTime(els.audio.duration) : 'LIVE';
+  els.timeCur.textContent = isFinite(els.audio.duration) ? els.timeCur.textContent : 'LIVE';
 });
 
 els.seek.addEventListener('input', () => {
