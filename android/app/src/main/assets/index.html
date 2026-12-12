@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' https: data:; media-src 'self' https: blob:; connect-src 'self' https://archive.org https://*.archive.org; style-src 'self'; script-src 'self'" />
+  <title>NetMus</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="brand">
+        <span class="brand-logo">♪</span>
+        <span class="brand-name">NetMus</span>
+      </div>
+      <nav id="nav"></nav>
+      <div class="sidebar-footer">
+        <span id="status-dot" class="status-dot"></span>
+        <span id="status-text">Готов</span>
+      </div>
+    </aside>
+
+    <main id="main">
+      <header id="topbar">
+        <input id="search-input" type="search" placeholder="Поиск музыки… (Enter)" autocomplete="off" />
+      </header>
+      <section id="content" class="content"></section>
+    </main>
+  </div>
+
+  <footer id="player">
+    <div class="player-left">
+      <img id="player-cover" alt="" />
+      <div class="player-meta">
+        <div id="player-title">Ничего не играет</div>
+        <div id="player-artist"></div>
+      </div>
+      <button id="fav-current" class="icon-btn small" title="В избранное">♡</button>
+    </div>
+    <div class="player-center">
+      <div class="controls">
+        <button id="btn-prev" class="icon-btn" title="Предыдущий">⏮</button>
+        <button id="btn-play" class="icon-btn play" title="Воспроизвести / Пауза">▶</button>
+        <button id="btn-next" class="icon-btn" title="Следующий">⏭</button>
+      </div>
+      <div class="seek-row">
+        <span id="time-cur">0:00</span>
+        <input id="seek" type="range" min="0" max="1000" value="0" />
+        <span id="time-total">0:00</span>
+      </div>
+    </div>
+    <div class="player-right">
+      <span class="vol-icon">🔈</span>
+      <input id="volume" type="range" min="0" max="100" value="80" />
+    </div>
+  </footer>
+
+  <audio id="audio"></audio>
+  <script src="app.js"></script>
+</body>
+</html>

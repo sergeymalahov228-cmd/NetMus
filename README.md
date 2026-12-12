@@ -11,7 +11,7 @@ NetMus — десктопный музыкальный проигрывател�
 - Избранные альбомы (сохраняются локально)
 - Тёмная тема
 
-## Запуск
+## Запуск (десктоп)
 
 Требуется Node.js 18+.
 
@@ -20,11 +20,27 @@ npm install
 npm start
 ```
 
+## Android (APK)
+
+В `android/` лежит Android-версия плеера (WebView-обёртка того же интерфейса). APK собирается автоматически через GitHub Actions:
+
+1. Откройте вкладку **Actions → Build Android APK → Run workflow** (или запушьте тег `v*`, например `v1.0.0`)
+2. Скачайте артефакт `NetMus-debug-apk` (или файл `NetMus-debug.apk` из релиза, если собирали по тегу)
+3. Установите APK на устройство Android 7.0+
+
+Или соберите локально при установленном Android SDK:
+
+```bash
+gradle -p android assembleDebug
+```
+
 ## Структура
 
 - `main.js` — главный процесс Electron (окно, безопасность: contextIsolation + sandbox)
 - `preload.js` — безопасный мост в рендерер
 - `index.html` / `styles.css` / `app.js` — интерфейс и логика плеера
+- `android/` — Android-проект (WebView-обёртка, minSdk 24)
+- `.github/workflows/android-apk.yml` — CI-сборка APK (артефакт + релиз по тегу)
 
 ## Лицензия
 
